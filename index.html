@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Sharky.exe - Kick Stream Widget</title>
+    <style>
+        /* =====================================================================
+           1. CONFIGURACIÓN DEL LIENZO BASE (VIEWPORT OBS 1920x1080)
+           - background: transparent permite que OBS recorte el canal alfa.
+           - pointer-events: none evita bloquear clics en capas inferiores.
+           ===================================================================== */
+        body {
+            width: 100vw;
+            height: 100vh;
+            background: transparent;
+            font-family: 'MS Sans Serif', Tahoma, sans-serif;
+            margin: 0;
+            overflow: hidden;
+            pointer-events: none;
+        }
+
+        /* =====================================================================
+           2. CONTENEDOR DE VENTANA ESTILO WINDOWS 95/98
+           - pointer-events: auto reactiva la interacción dentro de OBS Interact.
+           - resize: both habilita el escalado manual desde la esquina inferior.
+           ===================================================================== */
+        .window {
+            pointer-events: auto;
+            width: 330px;
+            background: #c0c0c0;
+            border: 2px solid;
+            border-color: #dfdfdf #000000 #000000 #dfdfdf;
+            box-shadow: 2px 2px 0px rgba(0, 0, 0, 0.5);
+            position: absolute;
+            top: 50px;
+            left: 50px;
+            resize: both;
+            overflow: hidden;
+            min-width: 220px;
+            min-height: 45px;
+            display: flex;
+            flex-direction: column;
+            transition: background 0.2s, top 0.1s, left 0.1s;
+        }
+
+        /* Barra de título azul cielo con cursor de arrastre */
+        .title-bar {
+            background: #4DB8FF;
+            color: white;
+            padding: 3px 6px;
+            font-size: 13px;
+            font-weight: bold;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: move;
+            user-select: none;
+        }
+
+        .controls {
+            display: flex;
+            gap: 3px;
+        }
+
+        /* Botones biselados retro */
+        .btn {
+            background: #c0c0c0;
+            border: 2px solid;
+            border-color: #dfdfdf #000000 #000000 #dfdfdf;
+            color: black;
+            width: 16px;
+            height: 16px;
+            font-size: 11px;
+            line-height: 13px;
+            text-align: center;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        .btn:active {
+            border-color: #000000 #dfdfdf #dfdfdf #000000;
+        }
+
+        /* Área interna (Sprite + Globo de diálogo) */
+        .content {
+            padding: 15px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            flex-grow: 1;
+            position: relative;
+        }
+
+        /* Sprite del tiburón: mix-blend-mode elimina el fondo blanco del GIF */
+        .shark img {
+            width: 60px;
+            mix-blend-mode: multiply;
+            transition: all 0.3s ease;
+            position: relative;
+            z-index: 10;
+        }
+
+        /* Globo de diálogo */
+        .bubble {
+            background: white;
+            border: 2px solid black;
+            border-radius: 8px;
+            padding: 10px;
+            font-size: 13px;
+            position: relative;
+            flex-grow: 1;
+            box-shadow: 2px 2px 0px rgba(0, 0, 0, 0.2);
+            min-height: 36px;
+            display: flex;
+            align-items: center;
+            z-index: 10;
+            font-weight: bold;
+            word-break: break-word;
+        }
+
+        /* Puntero triangular del globo de texto */
+        .bubble::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: -10px;
+            transform: translateY(-50%);
+            border-width: 8px 10px 8px 0;
+            border-style: solid;
+            border-color: transparent black transparent transparent;
+        }
+
+        .bubble::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: -7px;
+            transform: translateY(-50%);
+            border-width: 6px 9px 6px 0;
+            border-style: solid;
+            border-color: transparent white transparent transparent;
+            z-index: 11;
+        }
+
+        /* Barra inferior de estado (Uptime + Estado WebSocket) */
+        .status-bar {
+            border-top: 2px solid;
+            border-color: #dfdfdf #000000 #000000 #dfdfdf;
+            background: #c0c0c0;
+            padding: 3px 6px;
+            font-size: 11px;
+            color: #222;
+            display: flex;
+            justify-content: space-between;
+        }
+
+        /* =====================================================================
+           3. ANIMACIONES ACELERADAS POR HARDWARE (GPU COMPOSITING)
+           ===================================================================== */
+        .jump img { animation: jumpAnim 0.5s ease; }
+        @keyframes jumpAnim {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-15px) scale(1.1); }
+        }
+
+        .shake img { animation: shakeAnim 0.4s ease; }
+        @keyframes shakeAnim {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-5px) rotate(-10deg); }
+            75% { transform: translateX(5px) rotate(10deg); }
+        }
+
+        .sleep img {
+            filter: brightness(0.6);
+            transform: translateY(5px);
+        }
+
+        /* Partículas a pantalla completa para !aniversario */
+        .fullscreen-emoji {
+            position: absolute;
+            bottom: -100px;
+            pointer-events: none;
+            animation: flyAcross 3s linear forwards;
+            z-index: 9999;
+        }
+        @keyframes flyAcross {
+            0% { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; }
+            100% { transform: translateY(-1200px) scale(4) rotate(360deg); opacity: 0; }
+        }
+
+        .rainbow-bg { animation: rainbowBg 0.1s infinite !important; }
+        @keyframes rainbowBg {
+            0% { background: #ff4d4d; }
+            25% { background: #ffeb3b; }
+            50% { background: #00e5ff; }
+            75% { background: #ff4081; }
+            100% { background: #ff4d4d; }
+        }
+
+        .rainbow-text {
+            background: linear-gradient(90deg, red, orange, green, blue, purple);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            font-size: 16px !important;
+            text-transform: uppercase;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="window" id="sharky-widget">
+        <div class="title-bar" id="title-bar">
+            <span>Sharky.exe</span>
+            <div class="controls">
+                <div class="btn" id="btn-min">_</div>
+                <div class="btn" id="btn-close">X</div>
+            </div>
+        </div>
+        <div class="content" id="content">
+            <div class="shark" id="shark-container">
+                <img src="tiburon.gif" alt="Sharky">
+            </div>
+            <div class="bubble" id="message-text">Iniciando sistemas...</div>
+        </div>
+        <div class="status-bar">
+            <span id="uptime">Nadando: 00:00:00</span>
+            <span id="kick-status">🟡 Conectando...</span>
+        </div>
+    </div>
+
+    <script>
+        /* =====================================================================
+           1. PARÁMETROS DE CONFIGURACIÓN DEL STREAM Y USUARIO VIP
+           ===================================================================== */
+        const CHATROOM_ID = "42557260";              // ID fijo de la sala de chat de Miketyr
+        const USUARIO_VIP = "creep_303";
+        
+        // Intervalo entre frases automáticas (45000 ms = 45 segundos)
+        const INTERVALO_FRASES_MS = 45000;           
+        const COOLDOWN_COMANDOS_MS = 3000;           // Anti-spam de 3 segundos para comandos
+
+        /* =====================================================================
+           2. PRECARGA DE RECURSOS DE AUDIO LOCALES
+           ===================================================================== */
+        const sfxEat = new Audio('eat.mp3');
+        const sfxBoing = new Audio('boing.mp3');
+        const sfxZumbido = new Audio('zumbido.mp3');
+
+        sfxEat.volume = 0.6;
+        sfxBoing.volume = 0.6;
+        sfxZumbido.volume = 0.9;
+
+        function reproducirAudioSeguro(audioObj) {
+            audioObj.currentTime = 0;
+            audioObj.play().catch(err => console.warn("Audio bloqueado o pendiente de interacción:", err));
+        }
+
+        /* =====================================================================
+           3. BANCOS DE FRASES (100 DIURNAS / 100 NOCTURNAS)
+           ===================================================================== */
+        const dayMessages = [
+            "¡Recuerda tomar agüita! 💧",
+            "Ese pixel art no se va a dibujar solo.",
+            "¿Ya guardaste la partida?",
+            "El chat está muy silencioso hoy... ¿Siguen ahí? 👀",
+            "Alerta: Tiburón con sobredosis de cafeína. ☕",
+            "Presiona F en el chat por los caídos.",
+            "Si te da hambre, ve por un snack rápido. 🍕",
+            "¿Cuál es su juego favorito de la infancia?",
+            "Cuidado con los creepers 💥",
+            "El que no saluda es un impostor ඞ",
+            "Hoy se gana... o se pierde con estilo.",
+            "¿Ya le dieron amor al botón de seguir? ✨",
+            "Analizando los gameplays del chat...",
+            "Error 404: Aburrimiento no encontrado.",
+            "Mantén la calma y continúa jugando.",
+            "¡Aleta arriba los que están disfrutando el stream! 🦈",
+            "Nivel de energía del tiburón: 100% 🔋",
+            "¿Alguien más escucha ruidos extraños en el mapa?",
+            "Pongan en el chat de qué país nos ven 🌍",
+            "Los bugs son solo \"características inesperadas\".",
+            "Hackeando el sistema principal... 💻",
+            "Un saludo a los lurkers que están en las sombras 👀",
+            "Hoy hay buena vibra en el chat.",
+            "¿Ya hicieron su tarea o están procrastinando? 🤨",
+            "Cuidado con las trampas invisibles.",
+            "Sintonizando frecuencias oceánicas... 📻",
+            "Nadie cruza el océano sin un buen plan.",
+            "Si el juego es difícil, es porque lo estamos haciendo bien.",
+            "¿Café, té o agua para este stream? 🍵",
+            "Actualizando drivers de paciencia... ⏳",
+            "¡Eso merecía un clip! 🎬",
+            "¿Jugamos otra partida o qué?",
+            "Recuerden estirar las piernas y la espalda. 🧘‍♂️",
+            "El mejor chat del multiverso sin duda.",
+            "Cargando gráficos en alta definición...",
+            "Alerta de tiburón amigable en la zona 🦈💙",
+            "¿A qué hora empezó este stream y por qué sigue vivo?",
+            "Zona segura de paz y tranquilidad.",
+            "¡Menos mal que trajimos armadura!",
+            "Analizando estrategias de speedrun... ⏱️",
+            "¿Alguien dijo cooperativo?",
+            "Administrando inventario con éxito.",
+            "Cuidado con la lava, siempre está donde menos te lo esperas. 🔥",
+            "Sincronizando datos con la base central...",
+            "¡Ese combo estuvo legendario!",
+            "Mantengan el chat limpio y ordenado, humanos.",
+            "Monitoreando FPS y temperatura del agua... 🌡️",
+            "¿Saben cuántos kbps de amor transmite este stream?",
+            "¡Que comience el caos controlado!",
+            "Tiburón detectado en la línea de meta. 🏁",
+            "Revisando el mapa en busca de secretos ocultos.",
+            "¿Prefieren RPGs o juegos de disparos?",
+            "La música de fondo está a otro nivel. 🎶",
+            "Guardando punto de control... 💾",
+            "¡No miren atrás, sigan avanzando!",
+            "Cuidado con los spoilers en el chat 🤫",
+            "Un aplauso virtual para los moderadores 👏",
+            "El verdadero tesoro fueron los amigos que hicimos en el camino.",
+            "¿Alguien extraña los juegos de la era de los 90s? 🕹️",
+            "Optimizando píxeles por segundo...",
+            "Tiburón hambriento de buenas partidas.",
+            "¡Eso estuvo cerca de ser un disaster class!",
+            "Respira hondo y vuelve a intentarlo.",
+            "¿Quién es el rey del parkour aquí?",
+            "Conexión establecida con éxito con el chat. 🌐",
+            "Preparando el siguiente nivel...",
+            "Cuidado con los atajos, a veces son más largos.",
+            "Hoy se duerme temprano... mentira, hay stream. 🤭",
+            "El agua está perfecta para nadar hoy.",
+            "¿Ya probaron los mods más recientes?",
+            "Analizando el rendimiento del equipo... Todo en orden.",
+            "¡A darle con todo a la semana!",
+            "Si la vida te da limones, haz limonada... o tírselos a los enemigos 🍋",
+            "Un buen tiburón nunca pierde el rumbo.",
+            "¿Qué personaje eligen siempre en los videojuegos?",
+            "Sube el volumen que esta parte es épica. 🔊",
+            "Cero lag, pura diversión.",
+            "¡Cuidado con el jefe de zona! 👹",
+            "El chat se merece un 10 de calificación hoy.",
+            "Verificando integridad de los archivos de amistad.",
+            "Tiburón nadando contra corriente pero con estilo.",
+            "¿Alguien tiene hambre o soy solo yo? 🌮",
+            "Mantengan las aletas en el teclado.",
+            "¡Qué buena jugada acabamos de ver!",
+            "Sintonizando el canal correcto de la diversión.",
+            "La paciencia es la clave del éxito en los juegos difíciles.",
+            "¿Jugamos algo relajante después de esto? 🌾",
+            "El misterio de los bugs sin resolver...",
+            "¡Ese salto fue milimétrico!",
+            "Compartan el stream con un amigo o un tiburón cercano.",
+            "Todo bajo control... o algo así. 🤡",
+            "¿Cuál es su meme favorito del momento?",
+            "Sostengan mi agua, voy a intentar este nivel.",
+            "El ecosistema del chat está floreciendo.",
+            "¡A por todas las misiones secundarias!",
+            "Tiburón precavido vale por dos.",
+            "¿Quién manda aquí? ¡Exacto, el chat!",
+            "Analizando texturas retro... Nostalgia pura.",
+            "¡Que la fuerza de los píxeles nos acompañe!",
+            "Disfruten el stream al máximo 💙🦈"
+        ];
+
+        const nightMessages = [
+            "Zzz... 💤",
+            "El agua está muy fría a esta hora 🥶",
+            "¡Modo desvelo activado! 🌙",
+            "Los tiburones también necesitamos descansar...",
+            "¿Ya viste la hora? Deberíamos estar durmiendo. ⏰",
+            "Búhos nocturnos del chat, ¡saluden! 🦉",
+            "Las estrellas brillan, pero el stream brilla más ✨",
+            "Cuidado con los zombis que salen de noche 🧟‍♂️",
+            "El insomnio nos trajo hasta aquí.",
+            "¿Sueño? No sé qué es eso, ¿se come?",
+            "Susurros en la profundidad del océano nocturno...",
+            "La luz azul de la pantalla es nuestra única amiga ahora.",
+            "¿A qué hora nos dará sueño? Misterios sin resolver.",
+            "Tiburón noctámbulo cazando píxeles.",
+            "Mantén la luz baja para no despertar a la familia 🤫",
+            "Un café a las 3 AM es una excelente mala idea ☕",
+            "El chat nocturno es el más poderoso y peligroso.",
+            "Contando ovejitas o contando errores de código... 🐑",
+            "La noche es joven y el juego apenas empieza.",
+            "Modo sigilo activado para no hacer ruido.",
+            "¿Alguien más sintiendo la bajada de energía? 🔋📉",
+            "Las mejores charlas ocurren a altas horas de la madrugada.",
+            "Sombra, oscuridad y buena compañía en el stream.",
+            "Cuidado con quedarse dormido con los auriculares puestos. 🎧",
+            "El mundo duerme, nosotros streameamos.",
+            "Calibrando visión nocturna de tiburón... 🔦",
+            "¿Sueños lúcidos o gráficos en ultra?",
+            "El frío de la madrugada se siente en el servidor.",
+            "Apaga las luces principales, quédate con la luz del monitor.",
+            "Un saludo a los valientes que trasnochan con nosotros.",
+            "La medianoche nos bendice con su presencia.",
+            "¿Qué hora es? No importa, seguimos en línea.",
+            "Tiburón en modo automático de supervivencia nocturna.",
+            "Cuidado con los sustos si el juego es de terror a esta hora 😱",
+            "Silencio absoluto... excepto por el teclado mecánicamente sonando.",
+            "La cafeína es nuestro combustible secreto.",
+            "¿Alguien más tiene los ojos cansados? 👁️👁️",
+            "Flotando pacíficamente en la corriente nocturna.",
+            "Los secretos del universo se revelan después de las 2 AM.",
+            "Mantengan la calma, el amanecer aún está lejos.",
+            "¿Jugamos una última y nos vamos? (Mentira, jugamos 5 más).",
+            "La atmósfera de la madrugada es única.",
+            "Tiburón aburrido buscando bugs a medianoche.",
+            "Recargando energía con la luz de la luna 🌕",
+            "Cuidado con el monstruo debajo de la cama... o de la silla.",
+            "El chat nocturno tiene conocimiento desbloqueado.",
+            "Si nos da un calambre mental, es normal a estas horas.",
+            "Un aplauso por seguir despiertos contra todo pronóstico.",
+            "El ritmo cardíaco baja, la diversión continúa.",
+            "Sueño profundo, pero alerta alta en el juego.",
+            "Las texturas de la noche se ven más oscuras.",
+            "¿Quién gobierna la noche? El chat noctámbulo.",
+            "Cerrando pestañas mentales innecesarias... 🧠",
+            "Una frazada, café caliente y stream nocturno. La gloria.",
+            "El reloj avanza, nosotros nos estancamos en el mismo nivel.",
+            "Tiburón soñando con peces dorados 🐟💤",
+            "La madrugada nos convierte en filósofos de los videojuegos.",
+            "Cuidado con parpadear mucho tiempo seguido.",
+            "El verdadero gamer no duerme, entra en hibernación táctica.",
+            "Escuchando los susurros del viento... o del ventilador de la PC.",
+            "Mantengan el volumen moderado para no despertar vecinos.",
+            "La noche oculta muchos secretos... y muchos lags.",
+            "¿Alguien más ve doble o soy solo yo? 🥴",
+            "Tiburón flotando en modo Zen a oscuras.",
+            "Transmitiendo desde la dimensión de los desvelados.",
+            "El café nocturno sabe diferente, sabe a victoria.",
+            "Si te da sueño, es señal de que lo estás dando todo.",
+            "Contando píxeles en lugar de ovejas.",
+            "La madrugada nos protege y nos abriga.",
+            "¿Sobreviviremos hasta el amanecer? Descúbralo en el próximo minuto.",
+            "Brillo de pantalla al 10% para no quedar ciegos. 😎",
+            "El silencio de la noche es interrumpido por el teclado.",
+            "Tiburón nocturno buscando un snack en la cocina a oscuras.",
+            "La magia de la noche entra por la ventana del stream.",
+            "¿A qué hora nos pegará el bajón de sueño? Hagan sus apuestas.",
+            "Mantengan la energía con buena música ambiental.",
+            "Un brindis invisible por los trasnochados.",
+            "La oscuridad exterior combina con la estética del stream.",
+            "Tiburón activando protocolo de ahorro de energía.",
+            "¿Alguien más siente que el tiempo pasa más rápido de madrugada?",
+            "Estiramiento nocturno para evitar la tortícolis. 🦒",
+            "El chat de noche es un refugio acogedor.",
+            "Monitoreando estrellas fugaces desde el fondo del mar. ⭐",
+            "Si te vas a dormir, ¡descansa bien! Si te quedas, ¡bienvenido al club!",
+            "La zona horaria de la locura nocturna ha comenzado.",
+            "Tiburón resistente a la fatiga extrema.",
+            "Apagando sistemas cognitivos complejos en 3, 2, 1...",
+            "La pantalla ilumina nuestras almas cansadas.",
+            "¿Qué estamos haciendo despiertos a estas horas? Divirtiéndonos.",
+            "El misterio de la noche nos acompaña en la partida.",
+            "Mantengan las defensas altas contra el sueño.",
+            "Un susurro oceánico para desearles buenas vibras nocturnas.",
+            "El amanecer nos vigila desde el horizonte.",
+            "Tiburón reposando en las corrientes frías de las 3 AM.",
+            "Guardando partida antes de que el cuerpo colapse. 💾💤",
+            "La noche es un lienzo en blanco para seguir jugando.",
+            "Cuidado con los titanes del cansancio.",
+            "El chat nocturno nunca decepciona.",
+            "Un último esfuerzo antes de apagar los servidores mentales.",
+            "Buenas noches, o buenos días, ya no sabemos qué hora es 💙🦈"
+        ];
+
+        /* =====================================================================
+           4. REFERENCIAS DEL DOM Y VARIABLES DE ESTADO
+           ===================================================================== */
+        const bubble = document.getElementById("message-text");
+        const shark = document.getElementById("shark-container");
+        const widget = document.getElementById("sharky-widget");
+        const statusIndicator = document.getElementById("kick-status");
+
+        let messageTimer = null;
+        let chaosInterval = null;
+        let ultimoComandoTimestamp = 0;
+        let ultimoIndiceUsado = -1;
+
+        /* =====================================================================
+           5. MOTOR DE FRASES ALEATORIAS (ARRANQUE INMEDIATO)
+           ===================================================================== */
+        function mostrarMensajeAleatorio() {
+            shark.className = "shark";
+            bubble.classList.remove("rainbow-text");
+
+            const horaActual = new Date().getHours();
+            const esMadrugada = (horaActual >= 0 && horaActual < 6);
+            const listaActiva = esMadrugada ? nightMessages : dayMessages;
+
+            if (esMadrugada) {
+                shark.classList.add("sleep");
+            }
+
+            let nuevoIndice;
+            do {
+                nuevoIndice = Math.floor(Math.random() * listaActiva.length);
+            } while (nuevoIndice === ultimoIndiceUsado && listaActiva.length > 1);
+
+            ultimoIndiceUsado = nuevoIndice;
+            bubble.innerText = listaActiva[nuevoIndice];
+        }
+
+        function reiniciarCicloMensajes() {
+            if (messageTimer !== null) {
+                clearInterval(messageTimer);
+            }
+            messageTimer = setInterval(mostrarMensajeAleatorio, INTERVALO_FRASES_MS);
+        }
+
+        mostrarMensajeAleatorio();
+        reiniciarCicloMensajes();
+
+        /* =====================================================================
+           6. CRONÓMETRO DE TIEMPO EN VIVO (UPTIME)
+           ===================================================================== */
+        const startTime = Date.now();
+        setInterval(() => {
+            const diff = Date.now() - startTime;
+            const h = String(Math.floor(diff / 3600000)).padStart(2, '0');
+            const m = String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0');
+            const s = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
+            document.getElementById('uptime').innerText = `Nadando: ${h}:${m}:${s}`;
+        }, 1000);
+
+        /* =====================================================================
+           7. SISTEMA DE PARTÍCULAS Y PROCESADOR DE COMANDOS DEL CHAT
+           ===================================================================== */
+        function explosionDeEmojisPantallaCompleta(cantidad) {
+            const emojis = ["💙", "🦈", "💻", "💖", "🎉"];
+            let count = 0;
+            const emojiInterval = setInterval(() => {
+                const el = document.createElement("div");
+                el.className = "fullscreen-emoji";
+                el.innerText = emojis[Math.floor(Math.random() * emojis.length)];
+                el.style.left = (Math.random() * 95) + "vw";
+                el.style.fontSize = (Math.random() * 30 + 20) + "px";
+                document.body.appendChild(el);
+
+                setTimeout(() => el.remove(), 3000);
+                count++;
+                if (count >= cantidad) clearInterval(emojiInterval);
+            }, 25);
+        }
+
+        function ejecutarComando(textoCompleto, usuarioLogueado) {
+            const comando = textoCompleto.trim().split(/\s+/)[0].toLowerCase();
+            const ahora = Date.now();
+
+            // Comando VIP exclusivo (!aniversario)
+            if (comando === "!aniversario" && usuarioLogueado.toLowerCase() === USUARIO_VIP.toLowerCase()) {
+                reproducirAudioSeguro(sfxZumbido);
+                shark.className = "shark";
+                bubble.innerText = "¡FELICES 3 AÑOS! TE AMO 💙💻🦈";
+                bubble.classList.add("rainbow-text");
+                widget.classList.add("rainbow-bg");
+
+                explosionDeEmojisPantallaCompleta(150);
+
+                if (chaosInterval) clearInterval(chaosInterval);
+                let saltos = 0;
+                chaosInterval = setInterval(() => {
+                    widget.style.left = (Math.random() * 60 + 10) + "vw";
+                    widget.style.top = (Math.random() * 60 + 10) + "vh";
+                    saltos++;
+                    if (saltos > 15) {
+                        clearInterval(chaosInterval);
+                        widget.classList.remove("rainbow-bg");
+                        widget.style.left = "50px";
+                        widget.style.top = "50px";
+                    }
+                }, 300);
+
+                reiniciarCicloMensajes();
+                return;
+            }
+
+            if (ahora - ultimoComandoTimestamp < COOLDOWN_COMANDOS_MS) return;
+
+            if (comando === "!alimentar") {
+                ultimoComandoTimestamp = ahora;
+                shark.className = "shark";
+                void shark.offsetWidth;
+                bubble.classList.remove("rainbow-text");
+
+                reproducirAudioSeguro(sfxEat);
+                bubble.innerText = `¡Ñam ñam! Gracias por el pescadito, ${usuarioLogueado} 🐟`;
+                shark.classList.add("jump");
+                reiniciarCicloMensajes();
+            } 
+            else if (comando === "!poke") {
+                ultimoComandoTimestamp = ahora;
+                shark.className = "shark";
+                void shark.offsetWidth;
+                bubble.classList.remove("rainbow-text");
+
+                reproducirAudioSeguro(sfxBoing);
+                bubble.innerText = `¡Oye ${usuarioLogueado}, me haces cosquillas! 🦈`;
+                shark.classList.add("shake");
+                reiniciarCicloMensajes();
+            }
+        }
+
+/* =====================================================================
+           8. CONEXIÓN AL PUENTE DE KICK (nube por defecto; ?bridge=local para el .exe)
+           - Recibe los comandos filtrados por kick_bridge.py (Kick solo acepta conexiones con Origin kick.com,
+             lo cual un navegador no puede hacer; por eso el puente corre en Python).
+           - Si el puente no está abierto, el widget sigue operando en modo local.
+           ===================================================================== */
+        // Servidor en la nube (Render). CAMBIA esta URL por la tuya (con wss://, sin barra final).
+        const BRIDGE_CLOUD_URL = "wss://TU-APP.onrender.com";
+        // Para volver al puente local (.exe) sin editar nada: abre la página con ?bridge=local
+        // (También acepta ?bridge=wss://otra-url para pruebas)
+        const _bridgeParam = new URLSearchParams(location.search).get("bridge");
+        const BRIDGE_WS_URL = _bridgeParam === "local" ? "ws://127.0.0.1:8765"
+            : (_bridgeParam && _bridgeParam.startsWith("ws") ? _bridgeParam : BRIDGE_CLOUD_URL);
+
+        let socketActivo = null;
+        let reconnectTimeout = null;
+        let keepAliveTimer = null;   // mensaje diminuto e invisible cada 25 s para que el servidor no se duerma
+
+        function iniciarConexionKick() {
+            if (reconnectTimeout) {
+                clearTimeout(reconnectTimeout);
+                reconnectTimeout = null;
+            }
+            if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
+            if (socketActivo) {
+                socketActivo.onopen = null;
+                socketActivo.onmessage = null;
+                socketActivo.onclose = null;
+                socketActivo.onerror = null;
+                try { socketActivo.close(); } catch (e) {}
+            }
+
+            const ws = new WebSocket(BRIDGE_WS_URL);
+            socketActivo = ws;
+
+            ws.onopen = () => {
+                statusIndicator.innerText = "🟢 Kick Live";
+                keepAliveTimer = setInterval(() => {
+                    if (ws.readyState === 1) { try { ws.send("ping"); } catch (e) {} }
+                }, 25000);
+            };
+
+            ws.onmessage = (evento) => {
+                try {
+                    const data = JSON.parse(evento.data);
+                    if (data.content && data.content.startsWith("!")) {
+                        ejecutarComando(data.content, data.user || "Espectador");
+                    }
+                } catch (e) {}
+            };
+
+            ws.onclose = () => {
+                if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
+                statusIndicator.innerText = "⚪ Modo Local";
+                reconnectTimeout = setTimeout(iniciarConexionKick, 5000);
+            };
+
+            ws.onerror = () => {
+                // El evento onclose gestiona el reintento silenciosamente
+            };
+        }
+
+        iniciarConexionKick();
+
+        /* =====================================================================
+           8b. PANEL DE PRUEBAS (solo si abres la página con ?debug=1)
+           ===================================================================== */
+        if (new URLSearchParams(location.search).has("debug")) {
+            const panel = document.createElement("div");
+            panel.style.cssText = "position:fixed;bottom:8px;right:8px;z-index:99999;background:#000c;color:#fff;padding:8px;border-radius:8px;font:12px sans-serif;display:flex;gap:6px;align-items:center";
+            panel.innerHTML = "<b>Debug</b>";
+            ["!poke", "!alimentar", "!aniversario"].forEach(cmd => {
+                const b = document.createElement("button");
+                b.innerText = cmd;
+                b.onclick = () => ejecutarComando(cmd, cmd === "!aniversario" ? USUARIO_VIP : "TestUser");
+                panel.appendChild(b);
+            });
+            document.body.appendChild(panel);
+        }
+
+
+        /* =====================================================================
+           9. CONTROLES DE VENTANA (MINIMIZAR, CERRAR Y DRAG & DROP)
+           ===================================================================== */
+        const content = document.getElementById('content');
+        const titleBar = document.getElementById('title-bar');
+
+        document.getElementById('btn-close').onclick = () => {
+            widget.style.display = 'none';
+        };
+
+        document.getElementById('btn-min').onclick = () => {
+            content.style.display = content.style.display === 'none' ? 'flex' : 'none';
+        };
+
+        let isDragging = false, offsetX = 0, offsetY = 0;
+
+        titleBar.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            offsetX = e.clientX - widget.getBoundingClientRect().left;
+            offsetY = e.clientY - widget.getBoundingClientRect().top;
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+            widget.style.left = (e.clientX - offsetX) + 'px';
+            widget.style.top = (e.clientY - offsetY) + 'px';
+        });
+
+        document.addEventListener('mouseup', () => {
+            isDragging = false;
+        });
+    </script>
+</body>
+</html>
