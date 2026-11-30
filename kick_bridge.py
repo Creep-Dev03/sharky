@@ -8,7 +8,7 @@ Desde octubre de 2026 Kick dejó Pusher y usa Centrifugo. Este puente:
   3. Filtra los mensajes que empiezan con "!" y los reenvía al widget como
      {"user": "...", "content": "!poke"} en ws://127.0.0.1:8765
 
-Instalación (una sola vez):   pip install websockets
+Instalación (una sola vez):   pip install websockets aiohttp
 Uso:                          python kick_bridge.py
 Opciones:
   --channel ID    ID del canal (lo ves junto al chatroom, ver README)
@@ -20,7 +20,6 @@ Opciones:
 
 import argparse
 import asyncio
-import http
 import json
 import os
 import sys
@@ -30,6 +29,7 @@ import urllib.request
 import uuid
 
 import websockets
+from aiohttp import web
 
 # ----------------------------- CONFIGURACIÓN -----------------------------
 CHATROOM_ID = "42557260"   # kick.com/api/v2/channels/<canal>  ->  "chatroom": {"id": ...}
@@ -199,29 +199,34 @@ def procesar_linea(linea, est, ahora):
 
 
 # ============================ Widget (servidor local) ============================
-def responder_http(connection, request):
-    """Si alguien abre la URL en un navegador o un monitor consulta /health (petición HTTP
-    normal, sin 'Upgrade'), respondemos 200. Los widgets (WebSocket) pasan de largo."""
+async def ruta_raiz(request):
+    """'/' sirve para dos cosas: los widgets se conectan aquí por WebSocket, y si alguien
+    la abre en un navegador (o Render la sondea) responde 'OK'."""
     if request.headers.get("Upgrade", "").lower() != "websocket":
-        return connection.respond(http.HTTPStatus.OK, "Sharky bridge OK\n")
-    return None
+        return web.Response(text="Sharky bridge OK\n")
 
-
-async def handler_widget(ws):
+    ws = web.WebSocketResponse(heartbeat=20)
+    await ws.prepare(request)
     clientes_widget.add(ws)
     print(f"[puente] Widget conectado ({len(clientes_widget)} activo/s)")
     try:
-        async for _ in ws:
+        async for _ in ws:      # el widget solo manda un 'ping' invisible; lo ignoramos
             pass
     finally:
         clientes_widget.discard(ws)
         print(f"[puente] Widget desconectado ({len(clientes_widget)} activo/s)")
+    return ws
+
+
+async def ruta_health(request):
+    """Para Render y para monitores (UptimeRobot, etc.). Acepta GET y HEAD."""
+    return web.Response(text="OK\n")
 
 
 async def difundir(payload):
     if clientes_widget:
         texto = json.dumps(payload, ensure_ascii=False)
-        await asyncio.gather(*(c.send(texto) for c in list(clientes_widget)),
+        await asyncio.gather(*(c.send_str(texto) for c in list(clientes_widget)),
                              return_exceptions=True)
 
 
@@ -317,20 +322,28 @@ async def main():
     ap.add_argument("--demo", action="store_true")
     a = ap.parse_args()
 
+    app = web.Application()
+    app.router.add_get("/", ruta_raiz)          # add_get también acepta HEAD
+    app.router.add_get("/health", ruta_health)
+    runner = web.AppRunner(app, access_log=None)   # sin log de cada visita (evita ruido)
+    await runner.setup()
     try:
-        servidor = await websockets.serve(handler_widget, BRIDGE_HOST, BRIDGE_PORT,
-                                          process_request=responder_http)
+        await web.TCPSite(runner, BRIDGE_HOST, BRIDGE_PORT).start()
     except OSError:
         print(f"\n❌ El puerto {BRIDGE_PORT} ya está en uso. Probablemente ya hay otro "
               "KickBridge abierto. Ciérralo y vuelve a intentar.")
+        await runner.cleanup()
         return
-    async with servidor:
-        print(f"[puente] Escuchando en ws://{BRIDGE_HOST}:{BRIDGE_PORT}")
+
+    try:
+        print(f"[puente] Escuchando en {BRIDGE_HOST}:{BRIDGE_PORT}")
         print(f"[puente] Canal={CHANNEL_ID or '(no definido)'}  Chatroom={CHATROOM_ID}")
         if a.demo:
             await bucle_demo()
         else:
             await bucle_kick(a.channel, a.chatroom, a.all, a.debug)
+    finally:
+        await runner.cleanup()
 
 
 if __name__ == "__main__":
