@@ -608,10 +608,7 @@
              lo cual un navegador no puede hacer; por eso el puente corre en Python).
            - Si el puente no está abierto, el widget sigue operando en modo local.
            ===================================================================== */
-        // Servidor en la nube (Render). CAMBIA esta URL por la tuya (con wss://, sin barra final).
-        const BRIDGE_CLOUD_URL = "wss://TU-APP.onrender.com";
-        // Para volver al puente local (.exe) sin editar nada: abre la página con ?bridge=local
-        // (También acepta ?bridge=wss://otra-url para pruebas)
+        const BRIDGE_CLOUD_URL = "wss://sharky-t90n.onrender.com";
         const _bridgeParam = new URLSearchParams(location.search).get("bridge");
         const BRIDGE_WS_URL = _bridgeParam === "local" ? "ws://127.0.0.1:8765"
             : (_bridgeParam && _bridgeParam.startsWith("ws") ? _bridgeParam : BRIDGE_CLOUD_URL);
