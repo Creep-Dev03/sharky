@@ -33,7 +33,7 @@ import websockets
 
 # ----------------------------- CONFIGURACIÓN -----------------------------
 CHATROOM_ID = "42557260"   # kick.com/api/v2/channels/<canal>  ->  "chatroom": {"id": ...}
-CHANNEL_ID = ""            # kick.com/api/v2/channels/<canal>  ->  "id": ...   (recomendado)
+CHANNEL_ID = "42845593"            # kick.com/api/v2/channels/<canal>  ->  "id": ...   (recomendado)
 # En la nube (Render) existe la variable PORT: escuchamos en todas las interfaces.
 # En tu PC / .exe no existe: escuchamos solo en local (127.0.0.1:8765).
 EN_LA_NUBE = "PORT" in os.environ
